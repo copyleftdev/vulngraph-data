@@ -8,6 +8,7 @@ pub mod attack;
 pub mod osv;
 pub mod capec;
 pub mod cwe_attack;
+pub mod ranges;
 pub mod sigma;
 pub mod ghsa;
 pub mod deps_dev;

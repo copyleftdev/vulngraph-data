@@ -1,7 +1,8 @@
 use crate::builder::GraphBuilder;
 use vulngraph_engine::types::*;
+use super::ranges::{affected_ranges, Range};
 use super::VersionRanges;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub fn ingest_cvelistv5(
     cve_dir: &std::path::Path,
@@ -85,6 +86,7 @@ pub fn ingest_cvelistv5(
                         }
 
                         // Extract affected products as Package nodes + version ranges
+                        let mut products: BTreeMap<String, (Vec<Range>, bool)> = BTreeMap::new();
                         if let Some(affected) = cve.pointer("/containers/cna/affected")
                             && let Some(arr) = affected.as_array() {
                                 for product in arr {
@@ -100,13 +102,26 @@ pub fn ingest_cvelistv5(
                                         let pkg_node = builder.get_or_create_node(&pkg_id, NodeType::PACKAGE);
                                         builder.add_edge(node_id, pkg_node, EdgeType::AFFECTS);
 
-                                        // Extract version ranges for remediation
-                                        extract_version_ranges(
-                                            product, cve_id, &pkg_id, version_ranges,
-                                        );
+                                        let (ranges, unread) = affected_ranges(product);
+                                        let known = products.entry(pkg_id).or_default();
+                                        known.0.extend(ranges);
+                                        known.1 |= unread;
                                     }
                                 }
                             }
+                        for (pkg_id, (mut ranges, unread)) in products {
+                            if ranges.is_empty() && unread {
+                                ranges.push(("0".to_string(), None)); // unknown is not "unaffected"
+                            }
+                            ranges.sort();
+                            ranges.dedup();
+                            version_ranges
+                                .entry(pkg_id)
+                                .or_default()
+                                .entry(cve_id.to_string())
+                                .or_default()
+                                .extend(ranges);
+                        }
 
                         count += 1;
                         if count.is_multiple_of(50_000) {
@@ -164,53 +179,6 @@ fn parse_iso8601_to_epoch(s: &str) -> Option<u64> {
     let days = 365 * y + y / 4 - y / 100 + y / 400 + (m * 306 + 5) / 10 + (day - 1) - 719468;
     let epoch = days * 86400 + hour * 3600 + min * 60 + sec;
     if epoch > 0 { Some(epoch as u64) } else { None }
-}
-
-/// Extract version ranges from a CVE "affected" product entry.
-///
-/// CVEList V5 format:
-///   versions: [{ version: "7.0.0", status: "affected", lessThan: "7.0.8" }, ...]
-///   defaultStatus: "unaffected"  (versions outside listed ranges are safe)
-///
-/// We extract: (introduced=version, fixed=lessThan) for each "affected" entry.
-/// For "unaffected" entries with defaultStatus="affected", we record (introduced="0", fixed=version).
-fn extract_version_ranges(
-    product: &serde_json::Value,
-    cve_id: &str,
-    pkg_id: &str,
-    version_ranges: &mut VersionRanges,
-) {
-    let versions = match product.get("versions").and_then(|v| v.as_array()) {
-        Some(v) => v,
-        None => return,
-    };
-
-    let default_status = product.get("defaultStatus")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unknown");
-
-    let pkg_entry = version_ranges.entry(pkg_id.to_string()).or_default();
-    let cve_entry = pkg_entry.entry(cve_id.to_string()).or_default();
-
-    for ver in versions {
-        let status = ver.get("status").and_then(|v| v.as_str()).unwrap_or("unknown");
-        let version = ver.get("version").and_then(|v| v.as_str()).unwrap_or("");
-
-        if status == "affected" {
-            // lessThan or lessThanOrEqual = the fix version
-            let fix = ver.get("lessThan")
-                .or_else(|| ver.get("lessThanOrEqual"))
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let introduced = if version.is_empty() { "0".to_string() } else { version.to_string() };
-            cve_entry.push((introduced, fix));
-        } else if status == "unaffected" && default_status == "affected" {
-            // This version is a fix — everything before it is affected
-            if !version.is_empty() {
-                cve_entry.push(("0".to_string(), Some(version.to_string())));
-            }
-        }
-    }
 }
 
 pub fn extract_cvss_from_metrics(metrics: Option<&serde_json::Value>) -> Option<f64> {

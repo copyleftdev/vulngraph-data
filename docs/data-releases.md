@@ -65,6 +65,12 @@ manifest.json
   `.bin` files plus `version_ranges.json`), in sorted filename order.
   `meta.json` and `freshness.json` are excluded because they embed build
   timestamps; they are still hash-listed in `files` for install verification.
+- `version_ranges.json` maps package → CVE → `[introduced, bound]` pairs: affected
+  when `introduced <= version < bound`, or from `introduced` on when the bound is
+  null. A bound ending in `.0.0.0.1-last-affected` is the last affected version
+  plus that suffix. It compares correctly as it is, but it is not a fixed release,
+  so do not show it as one. Text that cannot be read as versions is stored as
+  `["0", null]`: every version.
 - `format_version` mirrors the database `meta.json` version. `engine_rev` is
   the `vulngraph-engine` git tag the builder was compiled against. Together
   they guard the cross-repo binary-format contract.

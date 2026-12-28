@@ -96,14 +96,11 @@ pub fn ingest_osv(
                                     Some(f.to_string()),
                                 ));
                             }
-                            // OSV `last_affected` is inclusive upper bound — vulnerable
-                            // through version X, no later "fixed" event. Convert to the
-                            // exclusive-fix shape by bumping the final numeric component
-                            // so downstream `version_in_ranges` (strict `<`) stays correct.
+                            // OSV `last_affected` is itself affected.
                             if let Some(la) = event.get("last_affected").and_then(|v| v.as_str()) {
                                 ranges_for_pkg.push((
                                     introduced.clone().unwrap_or("0".to_string()),
-                                    Some(bump_last_component(la)),
+                                    Some(super::ranges::last_affected(la)),
                                 ));
                             }
                         }
@@ -138,59 +135,4 @@ pub fn ingest_osv(
     }
 
     (vuln_count, link_count, version_ranges)
-}
-
-/// Increment the last numeric dot-component of a semver-ish string, preserving
-/// any prerelease / build suffix semantics by stripping them first. Used to
-/// translate OSV `last_affected: X` (inclusive) into an exclusive-fixed range
-/// so the downstream strict-less-than comparator produces correct results.
-///
-/// Examples: "0.2.0" -> "0.2.1", "1.0" -> "1.1", "1.0.0-rc1" -> "1.0.1".
-/// Falls back to appending ".1" if the last component isn't numeric.
-fn bump_last_component(v: &str) -> String {
-    let core = v.split_once('-').map(|(c, _)| c).unwrap_or(v);
-    let core = core.split_once('+').map(|(c, _)| c).unwrap_or(core);
-    let parts: Vec<&str> = core.split('.').collect();
-    if parts.is_empty() {
-        return format!("{v}.1");
-    }
-    let last = parts[parts.len() - 1];
-    match last.parse::<u64>() {
-        Ok(n) => {
-            let mut out: Vec<String> = parts[..parts.len() - 1]
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect();
-            out.push((n + 1).to_string());
-            out.join(".")
-        }
-        Err(_) => format!("{core}.1"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::bump_last_component;
-
-    #[test]
-    fn bumps_patch() {
-        assert_eq!(bump_last_component("0.2.0"), "0.2.1");
-        assert_eq!(bump_last_component("1.10.3"), "1.10.4");
-    }
-
-    #[test]
-    fn bumps_minor_when_no_patch() {
-        assert_eq!(bump_last_component("1.0"), "1.1");
-    }
-
-    #[test]
-    fn strips_prerelease_and_build() {
-        assert_eq!(bump_last_component("1.0.0-rc1"), "1.0.1");
-        assert_eq!(bump_last_component("2.3.4+build.7"), "2.3.5");
-    }
-
-    #[test]
-    fn non_numeric_last_component_falls_back() {
-        assert_eq!(bump_last_component("abc"), "abc.1");
-    }
 }
