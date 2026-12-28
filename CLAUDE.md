@@ -20,6 +20,7 @@ Same rules as the engine (this is where they're enforced, since the builder live
 - Node IDs assigned in insertion order; dedup via `id_to_node` map in `GraphBuilder::add_node()`.
 - No `rand`, no HashMap-iteration-order dependence in anything written to disk. `BTreeMap` for human-readable JSON output (freshness).
 - Ingest errors are logged and skipped — one bad record doesn't poison the build.
+- A missing or empty *source* fails the build (deps.dev excepted): it would publish as "nothing known". `--allow-missing` overrides this for local experiments.
 - The determinism check: build twice from the same sources → identical `snapshot_id`.
 
 ## Commands

@@ -7,11 +7,12 @@ pub mod nuclei;
 pub mod attack;
 pub mod osv;
 pub mod capec;
+pub mod cwe_attack;
 pub mod sigma;
 pub mod ghsa;
 pub mod deps_dev;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Walk directory recursively, calling callback on each `.json` file.
 pub fn walk_json_files(dir: &Path, callback: &mut dyn FnMut(&Path)) {
@@ -43,6 +44,33 @@ pub fn walk_yaml_files(dir: &Path, callback: &mut dyn FnMut(&Path)) {
             callback(&path);
         }
     }
+}
+
+/// The newest `cwec_v<version>.xml` in `dir`. MITRE puts the version in the name, so a fixed name
+/// stops matching at the next CWE release.
+pub fn find_cwe_xml(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let version = name.strip_prefix("cwec_v")?.strip_suffix(".xml")?;
+            let parts: Vec<u32> = version.split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+            Some((parts, e.path()))
+        })
+        .max()
+        .map(|(_, path)| path)
+}
+
+/// The `CWE-<number>` that `text` is or starts with. Refuses placeholders such as `CWE-noinfo`.
+pub fn cwe_id(text: &str) -> Option<String> {
+    let digits: String = text
+        .trim_start_matches(|c: char| c.is_whitespace() || c == '(')
+        .strip_prefix("CWE-")?
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    (!digits.is_empty()).then(|| format!("CWE-{digits}"))
 }
 
 /// Get file/dir modification time as ISO 8601 string.
@@ -97,3 +125,28 @@ pub fn source_mtime_secs(path: &Path) -> u64 {
 
 /// Version range entry per package per CVE: (introduced, fixed).
 pub type VersionRanges = std::collections::HashMap<String, std::collections::HashMap<String, Vec<(String, Option<String>)>>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn newest_cwe_file_wins_by_number_not_text() {
+        let dir = tempfile::TempDir::new().unwrap();
+        assert_eq!(find_cwe_xml(dir.path()), None);
+        for f in ["cwec_v4.9.xml", "cwec_v4.19.1.xml", "cwec_latest.xml.zip", "cwec_vnext.xml"] {
+            std::fs::write(dir.path().join(f), "").unwrap();
+        }
+        assert_eq!(find_cwe_xml(dir.path()), Some(dir.path().join("cwec_v4.19.1.xml")));
+        std::fs::write(dir.path().join("cwec_v5.1.xml"), "").unwrap();
+        assert_eq!(find_cwe_xml(dir.path()), Some(dir.path().join("cwec_v5.1.xml")));
+    }
+
+    #[test]
+    fn cwe_ids_are_read_and_placeholders_refused() {
+        assert_eq!(cwe_id("CWE-79").as_deref(), Some("CWE-79"));
+        assert_eq!(cwe_id(" (CWE-79) Cross-site Scripting").as_deref(), Some("CWE-79"));
+        assert_eq!(cwe_id("CWE-noinfo"), None);
+        assert_eq!(cwe_id("Relates to CWE-79"), None);
+    }
+}

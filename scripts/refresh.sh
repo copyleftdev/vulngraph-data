@@ -120,6 +120,17 @@ if ! $REBUILD_ONLY; then
         log "  WARN: CAPEC download failed (non-fatal)"
     fi
 
+    # CWE: re-download latest XML (weakness side of the bridge; the version is in the file name)
+    log "  downloading latest CWE data..."
+    mkdir -p "$DOWNLOADS_DIR/cwe"
+    if curl -sSfL -o "$DOWNLOADS_DIR/cwe/cwec_latest.xml.zip" \
+        "https://cwe.mitre.org/data/xml/cwec_latest.xml.zip" 2>/dev/null && \
+        unzip -q -o "$DOWNLOADS_DIR/cwe/cwec_latest.xml.zip" -d "$DOWNLOADS_DIR/cwe" 2>/dev/null; then
+        log "  CWE updated"
+    else
+        log "  WARN: CWE download failed (non-fatal)"
+    fi
+
     # OSV: re-download full database (~1.1 GB zip)
     log "  downloading latest OSV database..."
     mkdir -p "$DOWNLOADS_DIR/osv"

@@ -15,10 +15,13 @@ pub fn cmd_build(args: &BuildArgs) {
     let mut builder = GraphBuilder::new(&output);
     let mut source_freshness: std::collections::BTreeMap<String, serde_json::Value> =
         std::collections::BTreeMap::new();
+    let mut missing: Vec<String> = Vec::new();
     let mut version_ranges: ingest::VersionRanges = std::collections::HashMap::new();
 
     // Stamp every record with a source-derived timestamp so identical sources
     // produce byte-identical output (the release snapshot_id depends on it).
+    let cwe_xml = ingest::find_cwe_xml(&sources.join("cwe"))
+        .unwrap_or_else(|| sources.join("cwe/cwec_v*.xml"));
     let build_ts_secs = [
         sources.join("cvelistV5/cves"),
         sources.join("epss/epss_scores-current.csv"),
@@ -29,7 +32,7 @@ pub fn cmd_build(args: &BuildArgs) {
         sources.join("attack-stix-data/enterprise-attack/enterprise-attack.json"),
         sources.join("sigma/rules"),
         sources.join("osv/extracted"),
-        sources.join("cwe/cwec_v4.19.1.xml"),
+        cwe_xml.clone(),
         sources.join("capec/capec_latest.xml"),
         sources.join("deps-dev"),
     ]
@@ -56,6 +59,7 @@ pub fn cmd_build(args: &BuildArgs) {
         );
     } else {
         eprintln!("[skip] cvelistV5 not found at {}", cve_dir.display());
+        missing.push("cvelistV5".to_string());
     }
 
     // ── Ingest EPSS ─────────────────────────────
@@ -75,6 +79,7 @@ pub fn cmd_build(args: &BuildArgs) {
         );
     } else {
         eprintln!("[skip] EPSS not found at {}", epss_path.display());
+        missing.push("EPSS".to_string());
     }
 
     // ── Ingest CISA KEV ─────────────────────────
@@ -94,6 +99,7 @@ pub fn cmd_build(args: &BuildArgs) {
         );
     } else {
         eprintln!("[skip] CISA KEV not found at {}", kev_path.display());
+        missing.push("CISA KEV".to_string());
     }
 
     // ── Ingest ExploitDB ──────────────────────────
@@ -113,6 +119,7 @@ pub fn cmd_build(args: &BuildArgs) {
         );
     } else {
         eprintln!("[skip] ExploitDB not found at {}", edb_path.display());
+        missing.push("ExploitDB".to_string());
     }
 
     // ── Ingest PoC-in-GitHub ──────────────────────
@@ -132,6 +139,7 @@ pub fn cmd_build(args: &BuildArgs) {
         );
     } else {
         eprintln!("[skip] PoC-in-GitHub not found at {}", poc_dir.display());
+        missing.push("PoC-in-GitHub".to_string());
     }
 
     // ── Ingest Nuclei templates ───────────────────
@@ -151,6 +159,7 @@ pub fn cmd_build(args: &BuildArgs) {
         );
     } else {
         eprintln!("[skip] Nuclei templates not found at {}", nuclei_dir.display());
+        missing.push("Nuclei".to_string());
     }
 
     // ── Ingest ATT&CK ────────────────────────────
@@ -172,6 +181,7 @@ pub fn cmd_build(args: &BuildArgs) {
         );
     } else {
         eprintln!("[skip] ATT&CK not found at {}", attack_path.display());
+        missing.push("ATT&CK".to_string());
     }
 
     // ── Ingest Sigma Rules ────────────────────────
@@ -191,6 +201,7 @@ pub fn cmd_build(args: &BuildArgs) {
         );
     } else {
         eprintln!("[skip] Sigma rules not found at {}", sigma_dir.display());
+        missing.push("Sigma".to_string());
     }
 
     // ── Ingest OSV ────────────────────────────────
@@ -219,6 +230,7 @@ pub fn cmd_build(args: &BuildArgs) {
         );
     } else {
         eprintln!("[skip] OSV not found at {}", osv_dir.display());
+        missing.push("OSV".to_string());
     }
 
     // ── Ingest GHSA advisories ─────────────────────
@@ -240,10 +252,10 @@ pub fn cmd_build(args: &BuildArgs) {
         );
     } else {
         eprintln!("[skip] GHSA not found (requires OSV extracted data)");
+        missing.push("GHSA".to_string());
     }
 
     // ── Bridge CWE → ATT&CK via CAPEC ─────────
-    let cwe_xml = sources.join("cwe/cwec_v4.19.1.xml");
     let capec_xml = sources.join("capec/capec_latest.xml");
     if cwe_xml.exists() && capec_xml.exists() {
         eprintln!("\n[ingest] CWE→ATT&CK bridge (via CAPEC)...");
@@ -256,13 +268,25 @@ pub fn cmd_build(args: &BuildArgs) {
             edge_count,
             start.elapsed().as_secs_f64()
         );
+        if edge_count == 0 {
+            missing.push("CWE→ATT&CK bridge (0 links)".to_string());
+        }
     } else {
         if !cwe_xml.exists() {
             eprintln!("[skip] CWE XML not found at {}", cwe_xml.display());
+            missing.push("CWE".to_string());
         }
         if !capec_xml.exists() {
             eprintln!("[skip] CAPEC XML not found at {}", capec_xml.display());
+            missing.push("CAPEC".to_string());
         }
+    }
+
+    // ── CWE → ATT&CK for the weaknesses CAPEC leaves unmapped ──
+    let (links, retired) = ingest::cwe_attack::ingest_cwe_attack(&mut builder);
+    eprintln!("\n[ingest] CWE→ATT&CK published mapping: {links} links");
+    if !retired.is_empty() {
+        eprintln!("  WARN: techniques not in this ATT&CK release: {retired:?}");
     }
 
     // ── Ingest deps.dev dependency graphs ──────────
@@ -282,6 +306,21 @@ pub fn cmd_build(args: &BuildArgs) {
         );
     } else {
         eprintln!("[skip] deps.dev cache not found at {}", deps_dir.display());
+    }
+
+    // A missing source leaves a hole that looks like "nothing known". Refuse to build one by
+    // accident. deps.dev may be absent: its cache is topped up over several runs.
+    for (name, info) in &source_freshness {
+        if name != "deps_dev" && info["items"] == 0 {
+            missing.push(format!("{name} (0 items)"));
+        }
+    }
+    if !missing.is_empty() {
+        eprintln!("\n[build] missing or empty sources: {}", missing.join(", "));
+        if !args.allow_missing {
+            eprintln!("[build] FAILED: refusing to build an incomplete graph (--allow-missing overrides)");
+            std::process::exit(1);
+        }
     }
 
     // ── Build ───────────────────────────────────
