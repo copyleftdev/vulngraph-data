@@ -62,6 +62,37 @@ pub fn cmd_build(args: &BuildArgs) {
         missing.push("cvelistV5".to_string());
     }
 
+    // ── Ingest OSV ────────────────────────────────
+    // Before the sources that only add to known CVEs: OSV names some the CVE list does not have yet.
+    let osv_dir = sources.join("osv/extracted");
+    if osv_dir.exists() {
+        eprintln!("\n[ingest] OSV...");
+        let start = Instant::now();
+        let (vulns, links, unlisted, vr) = ingest::osv::ingest_osv(&osv_dir, &mut builder);
+        // Merge OSV version ranges into the map (CVE ingest may have populated some already)
+        for (pkg, cves) in vr {
+            let pkg_entry = version_ranges.entry(pkg).or_default();
+            for (cve_id, ranges) in cves {
+                pkg_entry.entry(cve_id).or_default().extend(ranges);
+            }
+        }
+        eprintln!(
+            "[ingest] OSV: {} vulns, {} package→CVE links, {} CVEs not in the CVE list, {} version ranges in {:.1}s",
+            vulns,
+            links,
+            unlisted,
+            version_ranges.values().map(|m| m.len()).sum::<usize>(),
+            start.elapsed().as_secs_f64()
+        );
+        source_freshness.insert(
+            "osv".to_string(),
+            serde_json::json!({ "items": vulns, "updated_at": ingest::source_mtime(&osv_dir) }),
+        );
+    } else {
+        eprintln!("[skip] OSV not found at {}", osv_dir.display());
+        missing.push("OSV".to_string());
+    }
+
     // ── Ingest EPSS ─────────────────────────────
     let epss_path = sources.join("epss/epss_scores-current.csv");
     if epss_path.exists() {
@@ -202,35 +233,6 @@ pub fn cmd_build(args: &BuildArgs) {
     } else {
         eprintln!("[skip] Sigma rules not found at {}", sigma_dir.display());
         missing.push("Sigma".to_string());
-    }
-
-    // ── Ingest OSV ────────────────────────────────
-    let osv_dir = sources.join("osv/extracted");
-    if osv_dir.exists() {
-        eprintln!("\n[ingest] OSV...");
-        let start = Instant::now();
-        let (vulns, links, vr) = ingest::osv::ingest_osv(&osv_dir, &mut builder);
-        // Merge OSV version ranges into the map (CVE ingest may have populated some already)
-        for (pkg, cves) in vr {
-            let pkg_entry = version_ranges.entry(pkg).or_default();
-            for (cve_id, ranges) in cves {
-                pkg_entry.entry(cve_id).or_default().extend(ranges);
-            }
-        }
-        eprintln!(
-            "[ingest] OSV: {} vulns, {} package→CVE links, {} version ranges in {:.1}s",
-            vulns,
-            links,
-            version_ranges.values().map(|m| m.len()).sum::<usize>(),
-            start.elapsed().as_secs_f64()
-        );
-        source_freshness.insert(
-            "osv".to_string(),
-            serde_json::json!({ "items": vulns, "updated_at": ingest::source_mtime(&osv_dir) }),
-        );
-    } else {
-        eprintln!("[skip] OSV not found at {}", osv_dir.display());
-        missing.push("OSV".to_string());
     }
 
     // ── Ingest GHSA advisories ─────────────────────

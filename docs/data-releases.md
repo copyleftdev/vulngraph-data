@@ -16,6 +16,10 @@ daily-cadence or slower, so there is no fast/edge overlay.
 | OSV (full database zip) | Rebuilt continuously | Daily build |
 | deps.dev | Per-package API, 7-day cache | Incremental during daily build |
 
+A flaw that a standing advisory names but the CVE list does not have yet gets a CVE node from the
+advisory: its text, date, weaknesses, packages and version ranges. It has no CVSS score. Every CVE in
+`version_ranges.json` has a node.
+
 The daily pipeline runs on GitHub Actions at 04:17 UTC
 (`.github/workflows/refresh-data.yml`), and can be re-run on demand from the
 Actions tab. That slot is after the EPSS daily scores land (~00:00-01:00 UTC)

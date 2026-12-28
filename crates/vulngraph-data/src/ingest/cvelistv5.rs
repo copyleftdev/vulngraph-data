@@ -44,22 +44,14 @@ pub fn ingest_cvelistv5(
                                 .and_then(|d| d.get("value"))
                                 .and_then(|v| v.as_str());
                             if let Some(text) = desc_text {
-                                // Cap at 512 chars to keep the blob compact
-                                let truncated = if text.len() > 512 {
-                                    let mut end = 512;
-                                    while end > 0 && !text.is_char_boundary(end) { end -= 1; }
-                                    &text[..end]
-                                } else {
-                                    text
-                                };
-                                builder.set_description(node_id, truncated);
+                                builder.set_description(node_id, super::capped(text));
                             }
                         }
 
                         // Extract publication date
                         if let Some(published) = cve.pointer("/cveMetadata/datePublished")
                             .and_then(|v| v.as_str())
-                            && let Some(epoch) = parse_iso8601_to_epoch(published) {
+                            && let Some(epoch) = super::parse_iso8601_to_epoch(published) {
                                 builder.set_published_at(node_id, epoch);
                         }
 
@@ -163,22 +155,6 @@ fn cwes_in(container: Option<&serde_json::Value>) -> BTreeSet<String> {
                 .find_map(|key| super::cwe_id(d.get(key)?.as_str()?))
         })
         .collect()
-}
-
-/// Parse ISO8601 "YYYY-MM-DDTHH:MM:SS..." to Unix epoch seconds.
-fn parse_iso8601_to_epoch(s: &str) -> Option<u64> {
-    if s.len() < 19 { return None; }
-    let year: i64 = s.get(0..4)?.parse().ok()?;
-    let month: i64 = s.get(5..7)?.parse().ok()?;
-    let day: i64 = s.get(8..10)?.parse().ok()?;
-    let hour: i64 = s.get(11..13)?.parse().ok()?;
-    let min: i64 = s.get(14..16)?.parse().ok()?;
-    let sec: i64 = s.get(17..19)?.parse().ok()?;
-    let y = if month <= 2 { year - 1 } else { year };
-    let m = if month <= 2 { month + 9 } else { month - 3 };
-    let days = 365 * y + y / 4 - y / 100 + y / 400 + (m * 306 + 5) / 10 + (day - 1) - 719468;
-    let epoch = days * 86400 + hour * 3600 + min * 60 + sec;
-    if epoch > 0 { Some(epoch as u64) } else { None }
 }
 
 pub fn extract_cvss_from_metrics(metrics: Option<&serde_json::Value>) -> Option<f64> {

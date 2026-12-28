@@ -12,6 +12,7 @@ pub mod ranges;
 pub mod sigma;
 pub mod ghsa;
 pub mod deps_dev;
+pub mod unlisted;
 
 use std::path::{Path, PathBuf};
 
@@ -77,6 +78,29 @@ pub fn cwe_id(text: &str) -> Option<String> {
         .take_while(char::is_ascii_digit)
         .collect();
     (!digits.is_empty()).then(|| format!("CWE-{digits}"))
+}
+
+/// Parse ISO8601 "YYYY-MM-DDTHH:MM:SS..." to Unix epoch seconds.
+pub fn parse_iso8601_to_epoch(s: &str) -> Option<u64> {
+    if s.len() < 19 { return None; }
+    let year: i64 = s.get(0..4)?.parse().ok()?;
+    let month: i64 = s.get(5..7)?.parse().ok()?;
+    let day: i64 = s.get(8..10)?.parse().ok()?;
+    let hour: i64 = s.get(11..13)?.parse().ok()?;
+    let min: i64 = s.get(14..16)?.parse().ok()?;
+    let sec: i64 = s.get(17..19)?.parse().ok()?;
+    let y = if month <= 2 { year - 1 } else { year };
+    let m = if month <= 2 { month + 9 } else { month - 3 };
+    let days = 365 * y + y / 4 - y / 100 + y / 400 + (m * 306 + 5) / 10 + (day - 1) - 719468;
+    let epoch = days * 86400 + hour * 3600 + min * 60 + sec;
+    if epoch > 0 { Some(epoch as u64) } else { None }
+}
+
+/// The start of `text`, at most 512 bytes, to keep the blob compact.
+pub fn capped(text: &str) -> &str {
+    let mut end = text.len().min(512);
+    while !text.is_char_boundary(end) { end -= 1; }
+    &text[..end]
 }
 
 /// Get file/dir modification time as ISO 8601 string.
@@ -154,6 +178,28 @@ mod tests {
         assert_eq!(find_cwe_xml(dir.path()), Some(dir.path().join("cwec_v4.19.1.xml")));
         std::fs::write(dir.path().join("cwec_v5.1.xml"), "").unwrap();
         assert_eq!(find_cwe_xml(dir.path()), Some(dir.path().join("cwec_v5.1.xml")));
+    }
+
+    #[test]
+    fn a_date_is_read_as_the_second_it_names() {
+        for (text, secs) in [
+            ("1970-01-01T00:00:01", 1),
+            ("2000-02-29T23:59:59.123Z", 951_868_799),
+            ("2024-03-01T00:00:00Z", 1_709_251_200),
+            ("2026-12-28T06:07:08Z", 1_798_438_028),
+        ] {
+            assert_eq!(parse_iso8601_to_epoch(text), Some(secs), "{text}");
+        }
+        for text in ["1970-01-01T00:00:00Z", "2026-12-28", "", "not a date, not at all"] {
+            assert_eq!(parse_iso8601_to_epoch(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_long_text_is_cut_between_characters() {
+        assert_eq!(capped("short"), "short");
+        assert_eq!(capped(&"a".repeat(600)).len(), 512);
+        assert_eq!(capped(&format!("a{}", "é".repeat(300))).len(), 511);
     }
 
     #[test]
