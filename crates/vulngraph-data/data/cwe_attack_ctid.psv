@@ -1,0 +1,40 @@
+# Weakness -> ATT&CK technique, by vulnerability type.
+#
+# Source: "Mapping ATT&CK to CVE for Impact", Center for Threat-Informed Defense (MITRE Engenuity),
+# https://github.com/center-for-threat-informed-defense/attack_to_cve/blob/master/methodology.md
+# Licensed under Apache-2.0. Changed: reduced to IDs, and CWE IDs assigned to each vulnerability type.
+#
+# Techniques are the method's primary impact, secondary impact and exploitation technique, in that order.
+# Only types where the method names techniques are listed. It gives none for general access control,
+# business logic, misconfiguration or missing audit trails, so those weaknesses stay unmapped here.
+# The method labels T1557 "Adversary-in-the-Browser" for cross-site scripting. That is T1185, used below.
+#
+# vulnerability type | CWE numbers | techniques
+Authentication bypass by capture-replay|294|T1190 T1040
+Excessive authentication attempts|307|T1078 T1110.001
+Overly restrictive account lockout|645|T1531 T1110
+Password hash used instead of password|836|T1550.002
+General credential management errors|255 522|T1552 T1078
+Cleartext transmission|319|T1552 T1078 T1040
+Hard-coded credentials|259 798 1392|T1078.001
+Weak password or hashing|521 759 760 916|T1078 T1110
+XML external entity|611|T1059 T1005 T1046
+XML entity expansion|776|T1499.004
+Open redirect|601|T1036 T1566.002
+Cross-site scripting|79 80 81 83 84 85 86 87|T1059.007 T1185 T1189 T1204.001
+OS command injection|77 78|T1059 T1133
+SQL injection|89 564|T1059 T1005 T1505.003 T1136 T1190 T1565.001
+Code injection|94 95 96 917 1336|T1059
+Directory traversal|22 23 24 35 36|T1202
+Symlink attack|59 61|T1202
+Untrusted search path|426 427 428|T1574
+Unrestricted file upload|434|T1505.003 T1059
+Deserialization of untrusted data|502|T1059
+Infinite loop|835|T1499.004
+Cross-site request forgery|352|T1068 T1204.001
+Session fixation|384|T1563
+Uncontrolled resource consumption|400 770|T1499
+Server-side request forgery|918|T1090 T1135 T1005 T1133
+Memory modification|119 120 121 122 123 124 415 416 787 843|T1574 T1499.004
+Memory read|125 126 127|T1005 T1499.004 T1211 T1212
+Sensitive information exposure|200|T1005

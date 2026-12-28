@@ -48,6 +48,10 @@ pub struct BuildArgs {
     /// Output directory for the graph database
     #[arg(long, default_value = "./builds/vulngraph.db")]
     pub output: String,
+
+    /// Build even when a source is missing or empty (local experiments only)
+    #[arg(long)]
+    pub allow_missing: bool,
 }
 
 #[derive(Args)]

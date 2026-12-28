@@ -1,6 +1,7 @@
 use crate::builder::GraphBuilder;
 use vulngraph_engine::types::*;
 use super::VersionRanges;
+use std::collections::BTreeSet;
 
 pub fn ingest_cvelistv5(
     cve_dir: &std::path::Path,
@@ -62,18 +63,9 @@ pub fn ingest_cvelistv5(
                         }
 
                         // Extract CWE classifications
-                        if let Some(problems) = cve.pointer("/containers/cna/problemTypes")
-                            && let Some(arr) = problems.as_array() {
-                                for problem in arr {
-                                    if let Some(descs) = problem.get("descriptions").and_then(|d| d.as_array()) {
-                                        for desc in descs {
-                                            if let Some(cwe_id) = desc.get("cweId").and_then(|v| v.as_str()) {
-                                                let cwe_node = builder.get_or_create_node(cwe_id, NodeType::WEAKNESS);
-                                                builder.add_edge(node_id, cwe_node, EdgeType::CLASSIFIED_AS);
-                                            }
-                                        }
-                                    }
-                                }
+                        for cwe in extract_cwes(&cve) {
+                            let cwe_node = builder.get_or_create_node(&cwe, NodeType::WEAKNESS);
+                            builder.add_edge(node_id, cwe_node, EdgeType::CLASSIFIED_AS);
                         }
 
                         // Extract CVSS score from metrics (CNA first, then ADP fallback)
@@ -125,6 +117,37 @@ pub fn ingest_cvelistv5(
     }
 
     count
+}
+
+/// The weaknesses of a CVE record: the CNA's, else those added later by ADPs. CISA classifies many
+/// CVEs whose CNA did not, including most of the exploited ones.
+fn extract_cwes(cve: &serde_json::Value) -> BTreeSet<String> {
+    let cna = cwes_in(cve.pointer("/containers/cna"));
+    if !cna.is_empty() {
+        return cna;
+    }
+    cve.pointer("/containers/adp")
+        .and_then(|v| v.as_array())
+        .map(|adps| adps.iter().flat_map(|adp| cwes_in(Some(adp))).collect())
+        .unwrap_or_default()
+}
+
+/// The weaknesses one container names, by `cweId` or, where that is absent, at the start of the text.
+fn cwes_in(container: Option<&serde_json::Value>) -> BTreeSet<String> {
+    let list = |v: &serde_json::Value, key: &str| {
+        v.get(key).and_then(|x| x.as_array()).cloned().unwrap_or_default()
+    };
+    container
+        .map(|c| list(c, "problemTypes"))
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|p| list(p, "descriptions"))
+        .filter_map(|d| {
+            ["cweId", "description"]
+                .iter()
+                .find_map(|key| super::cwe_id(d.get(key)?.as_str()?))
+        })
+        .collect()
 }
 
 /// Parse ISO8601 "YYYY-MM-DDTHH:MM:SS..." to Unix epoch seconds.
@@ -207,4 +230,41 @@ pub fn extract_cvss_from_metrics(metrics: Option<&serde_json::Value>) -> Option<
         if v2.is_some() { return v2; }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn container(description: Value) -> Value {
+        json!({ "problemTypes": [{ "descriptions": [description] }] })
+    }
+
+    fn cwes(cna: Value, adp: Value) -> Vec<String> {
+        extract_cwes(&json!({ "containers": { "cna": cna, "adp": adp } })).into_iter().collect()
+    }
+
+    #[test]
+    fn cna_weakness_wins_over_adp() {
+        let adp = json!([container(json!({ "cweId": "CWE-20" }))]);
+        assert_eq!(cwes(container(json!({ "cweId": "CWE-79" })), adp), ["CWE-79"]);
+    }
+
+    #[test]
+    fn adp_fills_in_when_the_cna_gave_none() {
+        let adp = json!([{ "title": "CVE Program Container" }, container(json!({ "cweId": "CWE-502" }))]);
+        assert_eq!(cwes(container(json!({ "description": "n/a" })), adp.clone()), ["CWE-502"]);
+        assert_eq!(cwes(json!({}), adp), ["CWE-502"]);
+    }
+
+    #[test]
+    fn weakness_is_read_from_text_without_an_id() {
+        assert_eq!(cwes(container(json!({ "description": "CWE-89 SQL Injection" })), json!([])), ["CWE-89"]);
+    }
+
+    #[test]
+    fn no_weakness_stays_none() {
+        assert!(cwes(json!({}), json!([container(json!({ "cweId": "CWE-noinfo" }))])).is_empty());
+    }
 }

@@ -153,10 +153,6 @@ impl GraphBuilder {
             .map_err(|e| EngineError::Io(format!("{}: {}", self.output_path.display(), e)))?;
 
         let node_count = self.nodes.len();
-        let edge_count = self.edges.len();
-
-        eprintln!("[build] {} nodes, {} edges", node_count, edge_count);
-
         // ── Step 1: Sort edges ──────────────────
         eprintln!("[build] sorting forward edges...");
         self.edges.sort_unstable_by(|a, b| {
@@ -164,6 +160,14 @@ impl GraphBuilder {
                 .then(a.edge_type.0.cmp(&b.edge_type.0))
                 .then(a.target.cmp(&b.target))
         });
+        // Sources overlap, and one CVE can list a product many times. A repeated link says nothing new.
+        let pending = self.edges.len();
+        self.edges.dedup_by_key(|e| (e.source, e.edge_type.0, e.target));
+        let edge_count = self.edges.len();
+        eprintln!(
+            "[build] {} nodes, {} edges ({} repeats dropped)",
+            node_count, edge_count, pending - edge_count
+        );
 
         // ── Step 2: Compute edge offsets per node ──
         let mut edge_offsets: Vec<(u32, u16)> = vec![(0, 0); node_count]; // (offset, count)
@@ -446,5 +450,19 @@ mod tests {
         let id2 = builder.add_node("CVE-2024-4577", NodeType::CVE); // duplicate
         assert_eq!(id1, id2);
         assert_eq!(builder.node_count(), 1);
+    }
+
+    #[test]
+    fn repeated_edges_are_written_once() {
+        let dir = TempDir::new().unwrap();
+        let mut builder = GraphBuilder::new(&dir.path().join("testdb3"));
+        let cve = builder.add_node("CVE-2024-4577", NodeType::CVE);
+        let pkg = builder.add_node("npm:lodash", NodeType::PACKAGE);
+        builder.add_edge(cve, pkg, EdgeType::AFFECTS);
+        builder.add_edge(cve, pkg, EdgeType::AFFECTS);
+        builder.add_edge(cve, pkg, EdgeType::FIXED_BY); // same ends, different meaning
+        let graph = Graph::open(&builder.build().unwrap()).unwrap();
+        assert_eq!(graph.edge_count(), 2);
+        assert_eq!(graph.cves_for_package("npm:lodash").len(), 1);
     }
 }

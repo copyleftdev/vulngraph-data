@@ -31,6 +31,7 @@ are the release, not marketing.
 | CISA KEV | Known-exploited flags |
 | ExploitDB · PoC-in-GitHub · Nuclei | Public exploit / PoC / template links |
 | MITRE ATT&CK · CAPEC · CWE | Techniques, actors, software; CWE→ATT&CK bridge |
+| CTID [ATT&CK to CVE](https://github.com/center-for-threat-informed-defense/attack_to_cve) (Apache-2.0) | CWE→ATT&CK links for common weaknesses CAPEC leaves unmapped, from [this file](crates/vulngraph-data/data/cwe_attack_ctid.psv) |
 | Sigma | Detection-rule links |
 | OSV · GHSA | Advisories, package ecosystems, version ranges |
 | deps.dev | Package dependency edges (incremental, 7-day cache) |

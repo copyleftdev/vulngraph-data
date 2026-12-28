@@ -17,6 +17,14 @@ pub fn ingest_cisa_kev(kev_path: &std::path::Path, builder: &mut GraphBuilder) -
                 let exploit_node = builder.get_or_create_node(&kev_id, NodeType::EXPLOIT);
                 builder.add_edge(node_id, exploit_node, EdgeType::EXPLOITED_IN_WILD);
 
+                // CISA names the weakness too, often where the CVE record does not
+                for cwe in vuln.get("cwes").and_then(|v| v.as_array()).into_iter().flatten() {
+                    if let Some(cwe) = cwe.as_str().and_then(super::cwe_id) {
+                        let cwe_node = builder.get_or_create_node(&cwe, NodeType::WEAKNESS);
+                        builder.add_edge(node_id, cwe_node, EdgeType::CLASSIFIED_AS);
+                    }
+                }
+
                 count += 1;
             }
         }
