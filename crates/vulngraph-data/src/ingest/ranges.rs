@@ -144,6 +144,50 @@ fn constraints(text: &str) -> Option<Vec<Range>> {
     Some(ranges)
 }
 
+/// A version of numbers and dots only. As an upper limit, any other ending can hide versions:
+/// readers skip it, so `2.0-alpha` would not be before `2.0-rc1`, nor `5.9` within `5*`.
+fn plain_version(text: &str) -> Option<&str> {
+    one_version(text).filter(|v| v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
+/// `5.7.21 and prior`, `before 9.0.2`, `4.3 to 4.6.2`, `5.6 before 5.6.3`, `All versions < V4.8`.
+/// None if any other word is left over, since it may change the meaning.
+fn worded(text: &str) -> Option<Vec<Range>> {
+    if !text.is_ascii() {
+        return None; // dates and ranges typed with other hyphens would read as one number
+    }
+    let lower = text.trim().to_ascii_lowercase();
+    let strip = |t: &'_ str| -> String {
+        let lead = ["all versions ", "versions ", "version "].iter().find_map(|w| t.strip_prefix(w));
+        lead.unwrap_or(t).trim().to_string()
+    };
+    let text = strip(&lower);
+    if text.starts_with(['<', '>', '=']) {
+        let numbers = text.chars().all(|c| c.is_ascii_digit() || ".v<>=, ".contains(c));
+        return constraints(&text).filter(|_| numbers);
+    }
+    let below = |bound: &str, inclusive| Some(vec![("0".to_string(), Some(upper(plain_version(bound)?, inclusive)?))]);
+    for lead in ["before ", "prior to ", "below ", "earlier than ", "lower than "] {
+        if let Some(bound) = text.strip_prefix(lead) {
+            return below(&strip(bound), false);
+        }
+    }
+    let plain = text.strip_suffix(" versions").unwrap_or(&text);
+    for (joint, side) in ["and", "or"].iter().flat_map(|j| ["prior", "earlier", "below", "lower", "older"].map(|s| (j, s))) {
+        if let Some(bound) = plain.strip_suffix(&format!(" {joint} {side}")) {
+            return below(bound, true);
+        }
+    }
+    for (word, inclusive) in [(" to ", true), (" through ", true), (" - ", true), (" before ", false), (" prior to ", false)] {
+        let Some((from, to)) = text.split_once(word) else { continue };
+        let from = series(from).map(|(base, _)| base).or_else(|| one_version(from).map(str::to_owned))?;
+        let to = upper(plain_version(&strip(to))?, inclusive)?;
+        // The wrong way round, it says something else than it seems to.
+        return compare(&from, &to).is_lt().then(|| vec![(from, Some(to))]);
+    }
+    None
+}
+
 struct Entry<'a> {
     version: &'a str,
     /// Upper limit, and whether it is itself included.
@@ -205,7 +249,7 @@ fn listed(entry: &Entry, default_affected: bool) -> Vec<Range> {
     if let Some(version) = one_version(entry.version) {
         return vec![(version.to_string(), Some(last_affected(version)))];
     }
-    constraints(entry.version).unwrap_or_else(everything)
+    constraints(entry.version).or_else(|| worded(entry.version)).unwrap_or_else(everything)
 }
 
 /// Everything outside the unaffected entries: how the Linux kernel and distributions list fixes.
@@ -317,8 +361,28 @@ mod tests {
     }
 
     #[test]
+    fn ranges_in_words() {
+        for text in ["5.7.21 and prior", "5.7.21 and earlier", "v5.7.21 or below", "5.7.21 and prior versions",
+            "Version 5.7.21 and earlier"] {
+            check(&affected(text), &["0.1", "5.6.50", "5.7.21"], &["5.7.22", "8.0"]);
+        }
+        for text in ["before 9.0.2", "prior to 9.0.2", "Versions below 9.0.2", "All versions prior to 9.0.2",
+            "before version 9.0.2", "All versions < V9.0.2"] {
+            check(&affected(text), &["0.1", "9.0.1"], &["9.0.2", "10.0"]);
+        }
+        for text in ["4.3 to 4.6.2", "4.3 - 4.6.2", "4.3 through 4.6.2"] {
+            check(&affected(text), &["4.3", "4.6.2"], &["4.2.9", "4.6.3"]);
+        }
+        check(&affected("8.2.x before 8.2.7"), &["8.2", "8.2.6"], &["8.1", "8.2.7"]);
+        check(&affected("5.0 before 5.6.3"), &["5.0", "5.6.2"], &["4.9", "5.6.3"]);
+    }
+
+    #[test]
     fn unreadable_text_never_hides_a_version() {
-        for text in ["2.13 and earlier (MTP 2)", "Versions below 6.2.5", "SM8550", "1.0-1.5", "1.0+", "6142d3b5",
+        for text in ["2.13 and earlier (MTP 2)", "SM8550", "before 5.6.12 and 6.4.1",
+            "before the 2.0 release", "4.6 to 4.3", "10 Version 1607 for x64-based Systems", "LTS 2.150.1 and earlier",
+            "All versions < V4.8 only with option X", "5.0 to 5.*", "1.0 and later", "prior to", "to", "before 2.0.0-rc1", "1.0 before 2.0.0-rc1",
+            "All versions < V2.0-rc1", "5* and prior", "5x and prior", "4.3 to 5*", "1.1.1k and earlier", "before 2025‑12‑01", "1.0-1.5", "1.0+", "6142d3b5",
             ">= 1.0, < next", "unspecified", ""] {
             check(&affected(text), &["0.1", "1.2", "99.0"], &[]);
         }
