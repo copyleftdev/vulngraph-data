@@ -84,7 +84,7 @@ pub fn cmd_build(args: &BuildArgs) {
 
     // ── Ingest CISA KEV ─────────────────────────
     let kev_path = sources.join("cisa-kev/known_exploited_vulnerabilities.json");
-    if kev_path.exists() {
+    if ingest::has_data(&kev_path) {
         eprintln!("\n[ingest] CISA KEV...");
         let start = Instant::now();
         let count = ingest::kev::ingest_cisa_kev(&kev_path, &mut builder);
@@ -98,7 +98,7 @@ pub fn cmd_build(args: &BuildArgs) {
             serde_json::json!({ "items": count, "updated_at": ingest::source_mtime(&kev_path) }),
         );
     } else {
-        eprintln!("[skip] CISA KEV not found at {}", kev_path.display());
+        eprintln!("[skip] CISA KEV not found or empty at {}", kev_path.display());
         missing.push("CISA KEV".to_string());
     }
 
@@ -164,7 +164,7 @@ pub fn cmd_build(args: &BuildArgs) {
 
     // ── Ingest ATT&CK ────────────────────────────
     let attack_path = sources.join("attack-stix-data/enterprise-attack/enterprise-attack.json");
-    if attack_path.exists() {
+    if ingest::has_data(&attack_path) {
         eprintln!("\n[ingest] MITRE ATT&CK...");
         let start = Instant::now();
         let counts = ingest::attack::ingest_attack(&attack_path, &mut builder);
@@ -180,7 +180,7 @@ pub fn cmd_build(args: &BuildArgs) {
             }),
         );
     } else {
-        eprintln!("[skip] ATT&CK not found at {}", attack_path.display());
+        eprintln!("[skip] ATT&CK not found or empty at {}", attack_path.display());
         missing.push("ATT&CK".to_string());
     }
 
