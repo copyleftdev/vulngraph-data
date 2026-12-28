@@ -47,6 +47,11 @@ pub fn walk_yaml_files(dir: &Path, callback: &mut dyn FnMut(&Path)) {
     }
 }
 
+/// Whether a source file is there with something in it. A failed download can leave a zero-byte file.
+pub fn has_data(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() > 0)
+}
+
 /// The newest `cwec_v<version>.xml` in `dir`. MITRE puts the version in the name, so a fixed name
 /// stops matching at the next CWE release.
 pub fn find_cwe_xml(dir: &Path) -> Option<PathBuf> {
@@ -130,6 +135,14 @@ pub type VersionRanges = std::collections::HashMap<String, std::collections::Has
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zero_byte_file_has_no_data() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        assert!(!has_data(file.path()) && !has_data(Path::new("/nonexistent")));
+        std::fs::write(file.path(), "{}").unwrap();
+        assert!(has_data(file.path()));
+    }
 
     #[test]
     fn newest_cwe_file_wins_by_number_not_text() {

@@ -171,9 +171,17 @@ download_cwe() {
     mkdir -p "${dir}"
     log "Downloading CWE data..."
     local start=$(date +%s)
-    curl -sL "https://cwe.mitre.org/data/xml/cwec_latest.xml.zip" \
-        -o "${dir}/cwec_latest.xml.zip" || { fail "CWE XML"; return; }
-    unzip -q -o "${dir}/cwec_latest.xml.zip" -d "${dir}" 2>/dev/null || true
+    # Unpack to one side: a failed unzip must not leave a cut-off file in place of a good one.
+    local stage
+    stage="$(mktemp -d "${dir}/.stage.XXXXXX")"
+    if ! { curl -sfL "https://cwe.mitre.org/data/xml/cwec_latest.xml.zip" -o "${stage}/cwec_latest.xml.zip" &&
+        unzip -q -o "${stage}/cwec_latest.xml.zip" -d "${stage}" 2>/dev/null &&
+        mv -f "${stage}"/cwec_v*.xml "${dir}/"; }; then
+        rm -rf "${stage}"
+        fail "CWE XML"
+        return
+    fi
+    rm -rf "${stage}"
     # Also try JSON
     curl -sL "https://cwe.mitre.org/data/json/weakness-catalog.json" \
         -o "${dir}/weakness-catalog.json" 2>/dev/null || true
